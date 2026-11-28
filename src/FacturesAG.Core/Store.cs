@@ -12,6 +12,11 @@ namespace FacturesAG.Core;
 public sealed class Store : IDisposable
 {
     public const string CategorieVirtuelle = "Assemblée Virtuelle";
+    public const string CategorieHybride = "Assemblée Hybride/Présentiel";
+    public const string CategorieKilometrage = "Kilométrage";
+
+    /// <summary>Catégories qui ont leur grille de tarifs.</summary>
+    public static readonly IReadOnlyList<string> RateCategories = [CategorieVirtuelle, CategorieHybride];
 
     public static readonly IReadOnlyDictionary<string, string> DefaultSettings = new Dictionary<string, string>
     {
@@ -33,6 +38,9 @@ public sealed class Store : IDisposable
         ["email_from"] = "",
         ["email_subject"] = InvoiceMail.DefaultSubject,
         ["email_body"] = InvoiceMail.DefaultBody,
+        // Déplacements (assemblées hybrides ou en présentiel) : point de départ et prix du km.
+        ["home_address"] = "",
+        ["km_rate"] = "0.70",
     };
 
     public const string DefaultPaymentTerms = "Paiement par virement Interac, par chèque ou comptant.";
@@ -77,6 +85,13 @@ public sealed class Store : IDisposable
         new(3, """
             ALTER TABLE invoices ADD COLUMN sent_at TEXT;
             ALTER TABLE invoices ADD COLUMN sent_to TEXT;
+            """),
+        // 0.6.0 : adresse des assemblées hybrides ou en présentiel, distances déjà calculées.
+        new(4, """
+            ALTER TABLE lines ADD COLUMN address TEXT;
+            CREATE TABLE IF NOT EXISTS distances (
+              home TEXT NOT NULL, address TEXT NOT NULL, km_out REAL NOT NULL, km_back REAL NOT NULL,
+              PRIMARY KEY (home, address));
             """),
     ];
 
@@ -245,6 +260,12 @@ public sealed class Store : IDisposable
                 throw new UserException("Le prochain numéro de facture doit être un nombre entier positif.");
             if (k == "payment_days" && !(int.TryParse(v, out var days) && PaymentDayChoices.Contains(days)))
                 throw new UserException("Délai de paiement invalide : choisissez Net 0, Net 15 ou Net 30.");
+            if (k == "km_rate")
+            {
+                if (!decimal.TryParse(v.Replace(',', '.').Replace("$", "").Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out var km) || km < 0 || km > 100)
+                    throw new UserException("Le prix du km doit être un montant, par exemple 0.70.");
+                v = km.ToString("0.00##", CultureInfo.InvariantCulture);
+            }
             if (!current.TryGetValue(k, out var old) || old != v) changes.Add((k, v));
         }
         InTransaction(() =>
@@ -264,16 +285,17 @@ public sealed class Store : IDisposable
                     .Select(p => p.Key).ToList();
     }
 
-    public List<Rate> ListRates() =>
+    public List<Rate> ListRates(string category = CategorieVirtuelle) =>
         Query("SELECT * FROM rates WHERE category = $1 ORDER BY effective_from",
             r => new Rate((long)r["id"], (string)r["category"], (string)r["effective_from"], FromCents((long)r["hourly_cents"]), (decimal)(double)r["min_hours"]),
-            CategorieVirtuelle);
+            category);
 
-    public void AddRate(string effectiveFrom, decimal hourlyRate, decimal minHours)
+    public void AddRate(string effectiveFrom, decimal hourlyRate, decimal minHours, string category = CategorieVirtuelle)
     {
         if (!IsIsoDate(effectiveFrom)) throw new UserException("Date d'entrée en vigueur invalide.");
         if (hourlyRate <= 0 || minHours < 0) throw new UserException("Taux ou minimum invalide.");
-        Exec("INSERT INTO rates (category, effective_from, hourly_cents, min_hours) VALUES ($1, $2, $3, $4)", CategorieVirtuelle, effectiveFrom, ToCents(hourlyRate), (double)minHours);
+        if (!RateCategories.Contains(category)) throw new UserException("Type d'assemblée inconnu.");
+        Exec("INSERT INTO rates (category, effective_from, hourly_cents, min_hours) VALUES ($1, $2, $3, $4)", category, effectiveFrom, ToCents(hourlyRate), (double)minHours);
     }
 
     public void DeleteRate(long id) => Exec("DELETE FROM rates WHERE id = $1", id);
@@ -290,25 +312,27 @@ public sealed class Store : IDisposable
     private long WorkingId() => EditingId() ?? DraftId();
 
     private sealed record RawLine(long Id, string Category, string? Entity, string Date, string Start, string End, bool Quorum,
-        long? OverrideCents, long? AmountCents, string? Description);
+        long? OverrideCents, long? AmountCents, string? Description, string? Address);
 
     private static RawLine ReadLine(SqliteDataReader r) => new(
         (long)r["id"], (string)r["category"], Str(r, "entity"), Str(r, "date") ?? "", Str(r, "start") ?? "", Str(r, "end_time") ?? "",
-        (long)r["quorum"] != 0, Long(r, "override_cents"), Long(r, "amount_cents"), Str(r, "description"));
+        (long)r["quorum"] != 0, Long(r, "override_cents"), Long(r, "amount_cents"), Str(r, "description"), Str(r, "address"));
 
     private static LineView Present(RawLine l, IReadOnlyList<Rate> rates)
     {
         var computed = l.Entity is not null ? Billing.ComputeAmount(l.Date, l.Start, l.End, l.Quorum, rates) : null;
         decimal? amount = l.OverrideCents is long o ? FromCents(o) : l.AmountCents is long a ? FromCents(a) : computed;
-        var description = l.Description ?? (l.Entity is not null ? Billing.DescribeLine(l.Entity, l.Start, l.End, l.Quorum) : "");
+        var description = l.Description ?? (l.Entity is not null ? Billing.DescribeLine(l.Entity, l.Start, l.End, l.Quorum, l.Address) : "");
         return new LineView(l.Id, l.Category, l.Entity, l.Date, l.Start, l.End, l.Quorum,
-            l.OverrideCents is long ov ? FromCents(ov) : null, computed, amount, description);
+            l.OverrideCents is long ov ? FromCents(ov) : null, computed, amount, description, l.Address);
     }
 
     private List<LineView> LinesOf(long invoiceId)
     {
-        var rates = ListRates();
-        return Query("SELECT * FROM lines WHERE invoice_id = $1 ORDER BY date, start, id", ReadLine, invoiceId).Select(l => Present(l, rates)).ToList();
+        // Chaque assemblée est calculée avec la grille de sa catégorie (virtuelle, ou hybride/présentiel).
+        var rates = RateCategories.ToDictionary(c => c, c => (IReadOnlyList<Rate>)ListRates(c));
+        return Query("SELECT * FROM lines WHERE invoice_id = $1 ORDER BY date, entity IS NULL, start, id", ReadLine, invoiceId)
+            .Select(l => Present(l, rates.GetValueOrDefault(l.Category) ?? rates[CategorieVirtuelle])).ToList();
     }
 
     public Draft GetDraft()
@@ -330,13 +354,49 @@ public sealed class Store : IDisposable
     /// <summary>Une assemblée déjà facturée ou en cours (même entité, même date) n'est pas ajoutée deux fois.</summary>
     public bool IsKnown(string entity, string date) => Scalar("SELECT 1 FROM lines WHERE entity = $1 AND date = $2", entity, date) is not null;
 
-    public long AddLine(string entity, string date, string? start = "", string? end = "", bool quorum = true)
+    /// <param name="address">Adresse d'une assemblée hybride ou en présentiel (taux hybride) ; vide pour une assemblée virtuelle.</param>
+    public long AddLine(string entity, string date, string? start = "", string? end = "", bool quorum = true, string? address = null)
     {
         if (string.IsNullOrWhiteSpace(entity)) throw new UserException("Le nom de l'entité juridique est requis.");
         if (!IsIsoDate(date)) throw new UserException("Date invalide.");
-        return Insert("INSERT INTO lines (invoice_id, category, entity, date, start, end_time, quorum) VALUES ($1, $2, $3, $4, $5, $6, $7)",
-            WorkingId(), CategorieVirtuelle, entity.Trim(), date, CheckTime(start, "Heure de début"), CheckTime(end, "Heure de fin"), quorum ? 1 : 0);
+        var place = string.IsNullOrWhiteSpace(address) ? null : address.Trim();
+        return Insert("INSERT INTO lines (invoice_id, category, entity, date, start, end_time, quorum, address) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            WorkingId(), place is null ? CategorieVirtuelle : CategorieHybride, entity.Trim(), date,
+            CheckTime(start, "Heure de début"), CheckTime(end, "Heure de fin"), quorum ? 1 : 0, place);
     }
+
+    /// <summary>
+    /// Kilométrage d'une assemblée : une ligne « 19.5 KM aller » et une ligne « 20.1 KM retour » au prix du km des Réglages.
+    /// Un trajet de 0 km n'ajoute pas de ligne. Retourne le nombre de lignes ajoutées.
+    /// </summary>
+    public int AddKilometers(string date, decimal kmOut, decimal kmBack)
+    {
+        if (kmOut < 0 || kmBack < 0) throw new UserException("Le nombre de km ne peut pas être négatif.");
+        var rate = decimal.Parse(GetSettings()["km_rate"], CultureInfo.InvariantCulture);
+        return InTransaction(() =>
+        {
+            var n = 0;
+            foreach (var (km, way) in new[] { (kmOut, "aller"), (kmBack, "retour") })
+            {
+                if (km <= 0) continue;
+                var rounded = Math.Round(km, 1, MidpointRounding.AwayFromZero);
+                AddFreeLine(CategorieKilometrage, $"{RoadDistance.FormatKm(rounded)} KM {way}", Math.Round(rounded * rate, 2, MidpointRounding.AwayFromZero), date);
+                n++;
+            }
+            return n;
+        });
+    }
+
+    private static string AddressKey(string address) => string.Join(' ', address.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToLowerInvariant();
+
+    /// <summary>Distance déjà calculée pour ce domicile et cette adresse (pour ne pas refaire le calcul), ou null.</summary>
+    public RouteKm? CachedDistance(string home, string address) =>
+        Query("SELECT km_out, km_back FROM distances WHERE home = $1 AND address = $2",
+            r => new RouteKm((decimal)(double)r["km_out"], (decimal)(double)r["km_back"]), AddressKey(home), AddressKey(address)).FirstOrDefault();
+
+    public void SaveDistance(string home, string address, RouteKm km) =>
+        Exec("INSERT INTO distances (home, address, km_out, km_back) VALUES ($1, $2, $3, $4) ON CONFLICT(home, address) DO UPDATE SET km_out = excluded.km_out, km_back = excluded.km_back",
+            AddressKey(home), AddressKey(address), (double)km.Out, (double)km.Back);
 
     /// <summary>Ligne libre : catégorie, description et montant saisis à la main (formation, per diem, kilométrage…).</summary>
     public long AddFreeLine(string category, string description, decimal amount, string date)
@@ -357,7 +417,7 @@ public sealed class Store : IDisposable
     /// <summary>Catégories déjà utilisées (pour proposer une liste lors de la saisie d'une ligne libre).</summary>
     public List<string> KnownCategories() =>
         Query("SELECT DISTINCT category FROM lines ORDER BY category", r => (string)r["category"])
-            .Union([CategorieVirtuelle, "Formation", "Kilométrage", "Per Diem"]).Distinct().OrderBy(c => c, StringComparer.CurrentCulture).ToList();
+            .Union([CategorieVirtuelle, CategorieHybride, "Formation", CategorieKilometrage, "Per Diem"]).Distinct().OrderBy(c => c, StringComparer.CurrentCulture).ToList();
 
     public PasteResult AddFromAgConnect(IEnumerable<AgConnectItem> items) => InTransaction(() =>
     {
@@ -365,9 +425,8 @@ public sealed class Store : IDisposable
         var skipped = new List<(AgConnectItem, string)>();
         foreach (var it in items)
         {
-            if (!it.Virtual) skipped.Add((it, "Assemblée avec adresse (hybride) : non gérée pour l'instant"));
-            else if (IsKnown(it.Entity, it.Date)) skipped.Add((it, "Déjà présente"));
-            else { AddLine(it.Entity, it.Date, it.Start); added.Add(it); }
+            if (IsKnown(it.Entity, it.Date)) skipped.Add((it, "Déjà présente"));
+            else { AddLine(it.Entity, it.Date, it.Start, address: it.Virtual ? null : it.Address); added.Add(it); }
         }
         return new PasteResult(added, skipped);
     });
@@ -478,7 +537,7 @@ public sealed class Store : IDisposable
         {
             id = (long)r["id"], category = (string)r["category"], entity = Str(r, "entity"), date = Str(r, "date"), start = Str(r, "start"),
             end_time = Str(r, "end_time"), quorum = (long)r["quorum"], override_cents = Long(r, "override_cents"),
-            amount_cents = Long(r, "amount_cents"), description = Str(r, "description"),
+            amount_cents = Long(r, "amount_cents"), description = Str(r, "description"), address = Str(r, "address"),
         }, id);
         var snapshot = JsonSerializer.Serialize(new { inv.status, inv.invoice_date, inv.paid_at, inv.payment_method, inv.total_cents, inv.payment_days, lines });
         Exec("UPDATE invoices SET editing = 1, snapshot = $1 WHERE id = $2", snapshot, id);
@@ -529,9 +588,10 @@ public sealed class Store : IDisposable
             Exec("DELETE FROM lines WHERE invoice_id = $1", id);
             foreach (var l in s.GetProperty("lines").EnumerateArray())
             {
-                Exec("INSERT INTO lines (id, invoice_id, category, entity, date, start, end_time, quorum, override_cents, amount_cents, description) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+                // « address » manque dans les copies faites avant la version 0.6.0.
+                Exec("INSERT INTO lines (id, invoice_id, category, entity, date, start, end_time, quorum, override_cents, amount_cents, description, address) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
                     V(l, "id"), id, V(l, "category"), V(l, "entity"), V(l, "date"), V(l, "start"), V(l, "end_time"), V(l, "quorum"),
-                    V(l, "override_cents"), V(l, "amount_cents"), V(l, "description"));
+                    V(l, "override_cents"), V(l, "amount_cents"), V(l, "description"), l.TryGetProperty("address", out _) ? V(l, "address") : null);
             }
             Exec("UPDATE invoices SET status = $1, invoice_date = $2, paid_at = $3, payment_method = $4, total_cents = $5, payment_days = $6, editing = 0, snapshot = NULL WHERE id = $7",
                 V(s, "status"), V(s, "invoice_date"), V(s, "paid_at"), V(s, "payment_method"), V(s, "total_cents"), V(s, "payment_days"), id);

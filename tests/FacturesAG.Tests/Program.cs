@@ -31,6 +31,73 @@ var tests = new List<(string Name, Action Body)>
         s.AddFromAgConnect([item]);
         Eq(item.Start, s.GetDraft().Lines[0].Start);
     }),
+    ("ag-connect : assemblée avec adresse, début 1 h avant l'heure du site", () =>
+    {
+        var it = new AgConnectItem("SDC B", "2026-10-05", "18:30", "123 rue Fictive, Laval", false, "");
+        Eq(it with { Start = "17:30" }, AgConnectParser.WithConnectionLead(it));
+    }),
+    ("assemblée hybride/présentiel : taux hybride, libellé avec l'adresse", () =>
+    {
+        using var s = Fresh();
+        s.AddRate("2025-01-01", 60m, 2m, Store.CategorieHybride);
+        Eq(2, s.ListRates().Count);                                   // la grille virtuelle ne change pas
+        Eq(1, s.ListRates(Store.CategorieHybride).Count);
+        var id = s.AddLine("SDC B", "2026-10-05", "17:30", "20:34", address: "123 rue Fictive, Laval");
+        s.AddLine("SDC V", "2026-10-06", "18:00", "20:34");
+        var lines = s.GetDraft().Lines;
+        var h = lines.Single(l => l.Id == id);
+        Eq(Store.CategorieHybride, h.Category);
+        Eq<decimal?>(240m, h.Amount);                                  // 3 h 04 → 4 h à 60 $/h
+        Eq("Ass. Hyb/Prés - SDC B, 123 rue Fictive, Laval", h.Label);
+        True(h.Description.StartsWith("Ass. Hyb/Prés - SDC B, 123 rue Fictive, Laval"), "description figée");
+        Eq<decimal?>(90m, lines.Single(l => l.Id != id).Amount);       // virtuelle : 30 $/h
+        // Collage : l'assemblée avec adresse est ajoutée (plus ignorée), avec son adresse.
+        var r = s.AddFromAgConnect([new AgConnectItem("SDC C", "2026-10-07", "17:30", "9 rue Test, Laval", false, "")]);
+        Eq(1, r.Added.Count);
+        Eq("9 rue Test, Laval", s.GetDraft().Lines.Single(l => l.Entity == "SDC C").Address);
+        // Rouvrir puis annuler garde l'adresse.
+        s.UpdateLine(s.GetDraft().Lines.Single(l => l.Entity == "SDC C").Id, end: "20:00");
+        var inv = s.Finalize("2026-10-31");
+        s.Reopen(inv);
+        s.CancelReopen();
+        Eq("123 rue Fictive, Laval", s.GetInvoice(inv).Lines.Single(l => l.Entity == "SDC B").Address);
+    }),
+    ("kilométrage : lignes aller et retour séparées au prix du km", () =>
+    {
+        using var s = Fresh();
+        Eq("0.70", s.GetSettings()["km_rate"]);
+        Eq(2, s.AddKilometers("2026-10-05", 19.5m, 20.1m));
+        var km = s.GetDraft().Lines.Where(l => l.Category == Store.CategorieKilometrage).ToList();
+        Eq("19.5 KM aller", km[0].Description); Eq<decimal?>(13.65m, km[0].Amount);
+        Eq("20.1 KM retour", km[1].Description); Eq<decimal?>(14.07m, km[1].Amount);
+        Eq(1, s.AddKilometers("2026-10-06", 0m, 12m));                   // 0 km : pas de ligne
+        Throws<UserException>(() => s.UpdateSettings(new Dictionary<string, string> { ["km_rate"] = "abc" }), "prix du km");
+        s.UpdateSettings(new Dictionary<string, string> { ["km_rate"] = "0,72" });
+        Eq("0.72", s.GetSettings()["km_rate"]);
+    }),
+    ("kilométrage : distances retenues par adresse et par domicile", () =>
+    {
+        using var s = Fresh();
+        Eq<RouteKm?>(null, s.CachedDistance("1 rue Maison", "9 rue Test"));
+        s.SaveDistance("1 rue Maison", "9 rue Test", new RouteKm(19.5m, 20.1m));
+        Eq<RouteKm?>(new RouteKm(19.5m, 20.1m), s.CachedDistance("1 rue maison ", "9 RUE TEST"));
+        Eq<RouteKm?>(null, s.CachedDistance("2 rue Ailleurs", "9 rue Test"));
+    }),
+    ("distance routière : aller et retour calculés (service simulé)", () =>
+    {
+        var calls = new List<string>();
+        using var http = new HttpClient(new FakeHttp(url =>
+        {
+            calls.Add(url);
+            if (url.Contains("nominatim")) return url.Contains("Maison") ? """[{"lat":"45.5","lon":"-73.6"}]""" : """[{"lat":"45.6","lon":"-73.7"}]""";
+            return url.Contains("-73.6,45.5;-73.7,45.6") ? """{"code":"Ok","routes":[{"distance":19480}]}""" : """{"code":"Ok","routes":[{"distance":20140}]}""";
+        }));
+        var km = RoadDistance.ComputeAsync("1 rue Maison", "9 rue Test", http, TimeSpan.Zero).GetAwaiter().GetResult();
+        Eq(new RouteKm(19.5m, 20.1m), km);
+        Eq(4, calls.Count);
+        using var none = new HttpClient(new FakeHttp(_ => "[]"));
+        Throws<UserException>(() => RoadDistance.ComputeAsync("1 rue Maison", "nulle part", none, TimeSpan.Zero).GetAwaiter().GetResult(), "introuvable");
+    }),
     ("durée simple et passage de minuit", () =>
     {
         Eq(124, Billing.DurationMinutes("18:30", "20:34"));
@@ -151,7 +218,7 @@ var tests = new List<(string Name, Action Body)>
         s.AddRate("2026-01-01", 40m, 2m);
         Eq<decimal?>(90m, s.GetInvoice(id).Lines[0].Amount);
     }),
-    ("ag-connect : ignore doublons et assemblées avec adresse", () =>
+    ("ag-connect : ignore les doublons, ajoute les assemblées avec adresse", () =>
     {
         using var s = Fresh();
         var items = new[]
@@ -159,7 +226,7 @@ var tests = new List<(string Name, Action Body)>
             new AgConnectItem("SDC A", "2026-11-03", "18:30", "", true, ""),
             new AgConnectItem("SDC B", "2026-11-04", "19:00", "1 rue X", false, ""),
         };
-        Eq(1, s.AddFromAgConnect(items).Added.Count);
+        Eq(2, s.AddFromAgConnect(items).Added.Count);
         var again = s.AddFromAgConnect(items);
         Eq(0, again.Added.Count); Eq(2, again.Skipped.Count);
     }),
@@ -892,4 +959,14 @@ sealed class FakeSmtp : IDisposable
     }
 
     public void Dispose() { _listener.Stop(); try { _task.Wait(2000); } catch (AggregateException) { } }
+}
+
+// Faux service web : répond à chaque adresse demandée sans passer par Internet.
+sealed class FakeHttp(Func<string, string> answer) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+        {
+            Content = new StringContent(answer(Uri.UnescapeDataString(request.RequestUri!.ToString()))),
+        });
 }

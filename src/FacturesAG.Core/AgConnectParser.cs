@@ -1,4 +1,4 @@
-using System.Text.RegularExpressions;
+﻿using System.Text.RegularExpressions;
 
 namespace FacturesAG.Core;
 
@@ -56,22 +56,31 @@ public static partial class AgConnectParser
         return result;
     }
 
-    /// <summary>Connexion à l'assemblée : le début facturé est 30 minutes avant l'heure annoncée sur ag-connect.</summary>
+    /// <summary>Connexion à une assemblée virtuelle : le début facturé est 30 minutes avant l'heure annoncée sur ag-connect.</summary>
     public const int ConnectionLeadMinutes = 30;
 
+    /// <summary>Assemblée avec adresse (hybride ou en présentiel) : le début facturé est 1 heure avant l'heure annoncée.</summary>
+    public const int OnSiteLeadMinutes = 60;
+
+    public static int LeadMinutes(bool isVirtual) => isVirtual ? ConnectionLeadMinutes : OnSiteLeadMinutes;
+
     /// <summary>
-    /// L'assemblée avec son début facturé (<see cref="ConnectionLeadMinutes"/> avant l'heure du site),
+    /// L'assemblée avec son début facturé (30 minutes avant l'heure du site, 1 heure si elle a une adresse),
     /// la veille si cela passe avant minuit.
     /// </summary>
     public static AgConnectItem WithConnectionLead(AgConnectItem item)
     {
-        if (!DateTime.TryParseExact($"{item.Date} {item.Start}", "yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture,
-                System.Globalization.DateTimeStyles.None, out var at)) return item;
-        var start = at.AddMinutes(-ConnectionLeadMinutes);
-        return item with
-        {
-            Date = start.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
-            Start = start.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture),
-        };
+        var (date, start) = Earlier(item.Date, item.Start, LeadMinutes(item.Virtual));
+        return item with { Date = date, Start = start };
+    }
+
+    /// <summary>Date et heure (« aaaa-mm-jj », « hh:mm ») avancées de <paramref name="minutes"/> ; inchangées si illisibles.</summary>
+    public static (string Date, string Start) Earlier(string date, string start, int minutes)
+    {
+        if (!DateTime.TryParseExact($"{date} {start}", "yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var at)) return (date, start);
+        var s = at.AddMinutes(-minutes);
+        return (s.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                s.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture));
     }
 }

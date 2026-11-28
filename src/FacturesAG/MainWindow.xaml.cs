@@ -208,9 +208,10 @@ public partial class MainWindow : Window
             : $"Facture n° {_store.GetSettings()["next_number"]}";
         DraftEmpty.Visibility = draft.Lines.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         DraftTotal.Text = Fmt.Money(draft.Total);
-        var rate = _store.ListRates().LastOrDefault();
-        RateHelp.Text = rate is null ? "Aucun taux défini : ajoutez-en un dans les réglages."
-            : $"Grille : {Fmt.Money(rate.HourlyRate)} par heure commencée · minimum {rate.MinHours:0.#} h";
+        static string Grid(Rate? r) => r is null ? "aucun taux (Réglages)" : $"{Fmt.Money(r.HourlyRate)}/h, min. {r.MinHours:0.#} h";
+        RateHelp.Text = $"Par heure commencée · virtuelle : {Grid(_store.ListRates().LastOrDefault())}" +
+                        (draft.Lines.Any(l => l.Category == Store.CategorieHybride) || _store.ListRates(Store.CategorieHybride).Count > 0
+                            ? $" · hybride/présentiel : {Grid(_store.ListRates(Store.CategorieHybride).LastOrDefault())}" : "");
         DraftWarning.Visibility = draft.Incomplete > 0 ? Visibility.Visible : Visibility.Collapsed;
         DraftWarningText.Text = $"{draft.Incomplete} assemblée(s) sans heure de fin : complétez-les pour finaliser.";
     }
@@ -266,11 +267,54 @@ public partial class MainWindow : Window
         catch (Exception ex) { Error(ex); }
     }
 
-    private void AddLine_Click(object sender, RoutedEventArgs e)
+    private async void AddLine_Click(object sender, RoutedEventArgs e)
     {
-        if (Dialogs.NewLine(this) is not var (entity, date, start)) return;
-        try { _store.AddLine(entity, Fmt.Iso(date), start); LoadDraft(); Notify($"« {entity} » ajoutée. Saisissez l'heure de fin."); }
+        if (Dialogs.NewLine(this) is not var (entity, date, start, address)) return;
+        try
+        {
+            var day = Fmt.Iso(date);
+            if (address.Length > 0)
+            {
+                // Assemblée hybride ou en présentiel : début facturé 1 h avant l'heure annoncée.
+                (day, start) = AgConnectParser.Earlier(day, Billing.NormalizeTime(start) ?? start, AgConnectParser.OnSiteLeadMinutes);
+            }
+            _store.AddLine(entity, day, start, address: address);
+            LoadDraft();
+            if (address.Length > 0) await AskKilometersAsync(entity, address, day);
+            Notify($"« {entity} » ajoutée. Saisissez l'heure de fin.");
+        }
         catch (Exception ex) { Error(ex); }
+    }
+
+    /// <summary>
+    /// Propose les km aller et retour d'une assemblée hybride ou en présentiel (calculés depuis le domicile des Réglages,
+    /// ou repris d'un calcul précédent pour la même adresse) et les ajoute à la facture.
+    /// </summary>
+    private async Task AskKilometersAsync(string entity, string address, string date)
+    {
+        var home = _store.GetSettings().GetValueOrDefault("home_address", "").Trim();
+        RouteKm? km = null;
+        string note;
+        if (home.Length == 0) note = "Entrez votre adresse de domicile dans les Réglages pour que les km soient calculés automatiquement.";
+        else if (_store.CachedDistance(home, address) is RouteKm known) { km = known; note = "Distance reprise d'une assemblée précédente à cette adresse."; }
+        else
+        {
+            Mouse.OverrideCursor = Cursors.Wait;
+            try
+            {
+                using var http = RoadDistance.CreateClient(UpdateFlow.CurrentVersion.ToString());
+                km = await RoadDistance.ComputeAsync(home, address, http);
+                _store.SaveDistance(home, address, km);
+                note = "Distance routière calculée avec OpenStreetMap. Corrigez-la au besoin.";
+            }
+            catch (UserException ex) { note = ex.Message; }
+            finally { Mouse.OverrideCursor = null; }
+        }
+        if (Dialogs.Kilometers(this, Billing.LineLabel(entity, address), $"Depuis : {(home.Length > 0 ? home : "domicile à définir")}", km, note) is not var (o, b)) return;
+        // Les km corrigés à la main sont retenus pour la prochaine assemblée à cette adresse.
+        if (home.Length > 0 && (o > 0 || b > 0)) _store.SaveDistance(home, address, new RouteKm(o, b));
+        _store.AddKilometers(date, o, b);
+        LoadDraft();
     }
 
     private void DeleteLine_Click(object sender, RoutedEventArgs e)
@@ -298,18 +342,18 @@ public partial class MainWindow : Window
     private void ReadPaste_Click(object sender, RoutedEventArgs e)
     {
         var items = AgConnectParser.Parse(PasteText.Text);
+        // Début facturé : 30 minutes avant l'heure du site (1 h pour une assemblée avec adresse).
         if (items.Count == 0)
         {
             Error(new UserException("Aucune assemblée reconnue. Copiez toute la page « Mes invitations » (Ctrl+A puis Ctrl+C) et collez-la ici."));
             return;
         }
-        // Début facturé : 30 minutes avant l'heure annoncée sur ag-connect (temps de connexion).
         PasteList.ItemsSource = items.Select(site => (Site: site, Billed: AgConnectParser.WithConnectionLead(site)))
             .Select(x => new PasteRow(x.Billed, _store.IsKnown(x.Billed.Entity, x.Billed.Date), x.Site.Start)).ToList();
         PasteAddBtn.Visibility = Visibility.Visible;
     }
 
-    private void AddPaste_Click(object sender, RoutedEventArgs e)
+    private async void AddPaste_Click(object sender, RoutedEventArgs e)
     {
         var chosen = ((IEnumerable<PasteRow>)PasteList.ItemsSource).Where(r => r.Selected && r.CanAdd).Select(r => r.Item).ToList();
         if (chosen.Count == 0) { Notify("Aucune assemblée sélectionnée."); return; }
@@ -318,6 +362,8 @@ public partial class MainWindow : Window
             var r = _store.AddFromAgConnect(chosen);
             ClosePaste_Click(sender, e);
             LoadDraft();
+            // Assemblées avec adresse : kilométrage proposé pour chacune.
+            foreach (var it in r.Added.Where(i => !i.Virtual)) await AskKilometersAsync(it.Entity, it.Address, it.Date);
             Notify($"{r.Added.Count} assemblée(s) ajoutée(s). Saisissez l'heure de fin de chacune.");
         }
         catch (Exception ex) { Error(ex); }
@@ -758,6 +804,7 @@ public partial class MainWindow : Window
         ["issuer_street"] = "Votre adresse", ["issuer_city"] = "Votre ville", ["client_name"] = "Nom du client",
         ["client_email"] = "Courriel du client", ["client_street"] = "Adresse du client", ["client_city"] = "Ville du client",
         ["payment_terms"] = "Modes de paiement", ["footer"] = "Message de bas de page", ["next_number"] = "Prochain numéro",
+        ["home_address"] = "Adresse du domicile", ["km_rate"] = "Prix du km",
         ["email_from"] = "Adresse Gmail d'envoi", ["email_subject"] = "Objet du courriel", ["email_body"] = "Message du courriel",
     };
 
@@ -785,7 +832,11 @@ public partial class MainWindow : Window
         _settingsSnapshot = SettingsFormValues();
     }
 
-    private void RefreshRates() => RatesList.ItemsSource = _store.ListRates().Select(r => new RateRow(r)).ToList();
+    private void RefreshRates()
+    {
+        RatesList.ItemsSource = Store.RateCategories.SelectMany(c => _store.ListRates(c)).Select(r => new RateRow(r)).ToList();
+        if (RateCategory.Items.Count == 0) { RateCategory.ItemsSource = new[] { "Virtuelle", "Hybride / présentiel" }; RateCategory.SelectedIndex = 0; }
+    }
 
     private void SaveSettings_Click(object sender, RoutedEventArgs e) => SaveSettings();
 
@@ -815,7 +866,7 @@ public partial class MainWindow : Window
             if (RateFrom.SelectedDate is not DateTime from) throw new UserException("Choisissez la date d'entrée en vigueur.");
             if (!decimal.TryParse(RateHourly.Text.Replace(',', '.'), NumberStyles.Number, CultureInfo.InvariantCulture, out var hourly)) throw new UserException("Taux horaire invalide.");
             if (!decimal.TryParse(RateMin.Text.Replace(',', '.'), NumberStyles.Number, CultureInfo.InvariantCulture, out var min)) throw new UserException("Minimum d'heures invalide.");
-            _store.AddRate(Fmt.Iso(from), hourly, min);
+            _store.AddRate(Fmt.Iso(from), hourly, min, RateCategory.SelectedIndex == 1 ? Store.CategorieHybride : Store.CategorieVirtuelle);
             RateHourly.Text = "";
             RefreshRates(); // seulement la grille : les réglages en cours de saisie restent intacts
             Notify("Taux ajouté. Il s'applique aux assemblées à partir de cette date.");

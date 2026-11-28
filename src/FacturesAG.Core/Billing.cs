@@ -1,4 +1,4 @@
-using System.Text.RegularExpressions;
+﻿using System.Text.RegularExpressions;
 
 namespace FacturesAG.Core;
 
@@ -85,9 +85,13 @@ public static partial class Billing
 
     public static string FormatDuration(int minutes) => $"{minutes / 60} h {minutes % 60:00}";
 
-    public static string DescribeLine(string entity, string? start, string? end, bool quorum)
+    /// <summary>Assemblée hybride ou en présentiel : « Ass. Hyb/Prés - SDC Les Jardins, 123 rue Principale, Laval ».</summary>
+    public static string LineLabel(string entity, string? address) =>
+        string.IsNullOrWhiteSpace(address) ? entity : $"Ass. Hyb/Prés - {entity}, {address.Trim()}";
+
+    public static string DescribeLine(string entity, string? start, string? end, bool quorum, string? address = null)
     {
-        var text = entity;
+        var text = LineLabel(entity, address);
         if (!string.IsNullOrEmpty(start) && !string.IsNullOrEmpty(end)) text += $" ({FormatHour(start)} - {FormatHour(end)})";
         if (!quorum) text += " - Quorum non atteint";
         return text;

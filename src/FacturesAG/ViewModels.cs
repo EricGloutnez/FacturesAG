@@ -65,7 +65,7 @@ public sealed class LineRow : Observable
 
     public string Placeholder => _view.Computed is decimal c ? c.ToString("0.00", CultureInfo.InvariantCulture) : "—";
     public bool ShowPlaceholder => _override.Length == 0;
-    public string Detail => _view.Detail;
+    public string Detail => _view.Address is { Length: > 0 } a ? $"📍 {a} · {_view.Detail}" : _view.Detail;
     public bool IsMissing => _view.Amount is null;
     public bool IsForced => _view.Override is not null;
     public string ForcedNote => _view.Override is not null ? $"forcé (calcul : {Fmt.Money(_view.Computed)})" : "";
@@ -91,7 +91,7 @@ public sealed class PasteRow : Observable
     {
         Item = item;
         SiteStart = siteStart;
-        Reason = known ? "déjà ajoutée" : !item.Virtual ? "avec adresse (hybride) : pas encore géré" : "";
+        Reason = known ? "déjà ajoutée" : "";
         Selected = Reason.Length == 0;
     }
 
@@ -101,7 +101,7 @@ public sealed class PasteRow : Observable
     public bool Selected { get; set; }
     public string Title => Item.Entity;
     public string SiteStart { get; }
-    public string When => $"{InvoicePdf.LongDate(Item.Date)} · début {Item.Start} ({SiteStart} sur ag-connect)";
+    public string When => $"{InvoicePdf.LongDate(Item.Date)} · début {Item.Start} ({SiteStart} sur ag-connect)" + (Item.Virtual ? "" : $" · hybride/présentiel : {Item.Address}");
 }
 
 public sealed class InvoiceRow(InvoiceSummary summary, bool hasPdf)
@@ -136,6 +136,7 @@ public sealed class InvoiceRow(InvoiceSummary summary, bool hasPdf)
 public sealed class RateRow(Rate rate)
 {
     public Rate Rate => rate;
+    public string Category => rate.Category == Store.CategorieHybride ? "Hybride / présentiel" : "Virtuelle";
     public string From => InvoicePdf.LongDate(rate.EffectiveFrom);
     public string Hourly => $"{Fmt.Money(rate.HourlyRate)}/h";
     public string Min => $"{rate.MinHours.ToString("0.#", CultureInfo.InvariantCulture)} h";

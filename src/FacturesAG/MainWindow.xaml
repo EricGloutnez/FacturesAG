@@ -367,6 +367,13 @@
                 </StackPanel>
                 <StackPanel Style="{StaticResource Field}" Width="200"><TextBlock Text="Prochain numéro de facture" Style="{StaticResource FieldLabel}"/><TextBox Tag="next_number"/></StackPanel>
               </WrapPanel>
+              <TextBlock Text="Déplacements (assemblées hybrides ou en présentiel)" Style="{StaticResource H2}" Margin="0,12,0,4"/>
+              <TextBlock Style="{StaticResource Help}" Margin="0,0,0,8" TextWrapping="Wrap"
+                         Text="Point de départ du calcul des km aller et retour (distance routière en voiture, calculée avec OpenStreetMap : votre adresse et celle de l'assemblée sont envoyées à ce service)."/>
+              <WrapPanel>
+                <StackPanel Style="{StaticResource Field}" Width="440"><TextBlock Text="Adresse du domicile" Style="{StaticResource FieldLabel}"/><TextBox Tag="home_address"/></StackPanel>
+                <StackPanel Style="{StaticResource Field}" Width="140"><TextBlock Text="Prix du km ($)" Style="{StaticResource FieldLabel}"/><TextBox Tag="km_rate"/></StackPanel>
+              </WrapPanel>
               <TextBlock Text="Envoi par courriel (Gmail)" Style="{StaticResource H2}" Margin="0,12,0,4"/>
               <TextBlock x:Name="EmailPlaceholdersHelp" Style="{StaticResource Help}" Margin="0,0,0,8" TextWrapping="Wrap"/>
               <StackPanel Style="{StaticResource Field}" Width="320" HorizontalAlignment="Left">
@@ -401,24 +408,26 @@
 
           <Border Style="{StaticResource Card}">
             <StackPanel>
-              <TextBlock Text="Grille de tarifs · Assemblée virtuelle" Style="{StaticResource H2}"/>
+              <TextBlock Text="Grilles de tarifs" Style="{StaticResource H2}"/>
               <TextBlock Style="{StaticResource Help}" Margin="0,0,0,8" Text="Chaque assemblée est facturée au taux en vigueur à sa date. Toute heure commencée est due. Les factures déjà finalisées ne changent jamais."/>
               <ItemsControl x:Name="RatesList">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate>
                     <Border BorderBrush="{StaticResource Border}" BorderThickness="0,0,0,1" Padding="4,6">
                       <Grid>
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="140"/><ColumnDefinition Width="100"/><ColumnDefinition Width="40"/></Grid.ColumnDefinitions>
-                        <TextBlock><Run Text="En vigueur depuis le "/><Run Text="{Binding From, Mode=OneWay}"/></TextBlock>
-                        <TextBlock Grid.Column="1" Text="{Binding Hourly}" HorizontalAlignment="Right"/>
-                        <TextBlock Grid.Column="2" HorizontalAlignment="Right"><Run Text="min. "/><Run Text="{Binding Min, Mode=OneWay}"/></TextBlock>
-                        <Button Grid.Column="3" Content="✕" Style="{StaticResource IconBtn}" ToolTip="Supprimer ce taux" Click="DeleteRate_Click" Tag="{Binding}"/>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="260"/><ColumnDefinition Width="*"/><ColumnDefinition Width="140"/><ColumnDefinition Width="100"/><ColumnDefinition Width="40"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding Category}" FontWeight="SemiBold"/>
+                        <TextBlock Grid.Column="1"><Run Text="En vigueur depuis le "/><Run Text="{Binding From, Mode=OneWay}"/></TextBlock>
+                        <TextBlock Grid.Column="2" Text="{Binding Hourly}" HorizontalAlignment="Right"/>
+                        <TextBlock Grid.Column="3" HorizontalAlignment="Right"><Run Text="min. "/><Run Text="{Binding Min, Mode=OneWay}"/></TextBlock>
+                        <Button Grid.Column="4" Content="✕" Style="{StaticResource IconBtn}" ToolTip="Supprimer ce taux" Click="DeleteRate_Click" Tag="{Binding}"/>
                       </Grid>
                     </Border>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
               <WrapPanel Margin="0,12,0,0">
+                <StackPanel Style="{StaticResource Field}"><TextBlock Text="Type d'assemblée" Style="{StaticResource FieldLabel}"/><ComboBox x:Name="RateCategory" Width="240" Padding="8,5"/></StackPanel>
                 <StackPanel Style="{StaticResource Field}"><TextBlock Text="Depuis le" Style="{StaticResource FieldLabel}"/><DatePicker x:Name="RateFrom" Width="150"/></StackPanel>
                 <StackPanel Style="{StaticResource Field}"><TextBlock Text="Taux ($/h)" Style="{StaticResource FieldLabel}"/><TextBox x:Name="RateHourly" Width="100"/></StackPanel>
                 <StackPanel Style="{StaticResource Field}"><TextBlock Text="Minimum (h)" Style="{StaticResource FieldLabel}"/><TextBox x:Name="RateMin" Width="100" Text="2"/></StackPanel>

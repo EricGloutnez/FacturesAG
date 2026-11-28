@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 
 namespace FacturesAG;
@@ -38,15 +38,25 @@ public static class Dialogs
     }
 
     /// <summary>Nouvelle assemblée : entité, date, heure de début.</summary>
-    public static (string Entity, DateTime Date, string Start)? NewLine(Window owner)
+    /// <summary>Nouvelle assemblée : entité, date, heure de début, et adresse si elle est hybride ou en présentiel.</summary>
+    public static (string Entity, DateTime Date, string Start, string Address)? NewLine(Window owner)
     {
         var (win, body) = Frame(owner, "Ajouter une assemblée");
         var entity = new TextBox { Width = 340 };
         var date = new DatePicker { SelectedDate = DateTime.Today };
         var start = new TextBox { Text = "18:30", Width = 100, HorizontalAlignment = HorizontalAlignment.Left };
+        var address = new TextBox { Width = 340 };
+        var startLabel = new TextBlock { Text = "Heure de début", Style = (Style)Application.Current.Resources["FieldLabel"] };
         body.Children.Add(Field("Entité juridique (ex. : SDC Les Jardins)", entity));
         body.Children.Add(Field("Date", date));
-        body.Children.Add(Field("Heure de début", start));
+        body.Children.Add(Field("Adresse (seulement si hybride ou en présentiel)", address));
+        var startField = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
+        startField.Children.Add(startLabel);
+        startField.Children.Add(start);
+        body.Children.Add(startField);
+        // Avec une adresse : on tape l'heure annoncée, le début facturé est 1 h avant (déplacement).
+        address.TextChanged += (_, _) => startLabel.Text = string.IsNullOrWhiteSpace(address.Text)
+            ? "Heure de début" : "Heure de l'assemblée (le début facturé sera 1 h avant)";
         var error = new TextBlock { Foreground = (System.Windows.Media.Brush)Application.Current.Resources["Danger"], Margin = new Thickness(0, 0, 0, 8) };
         body.Children.Add(error);
         Buttons(win, body, "Ajouter", () =>
@@ -56,7 +66,7 @@ public static class Dialogs
             return true;
         });
         win.Loaded += (_, _) => entity.Focus();
-        return win.ShowDialog() == true ? (entity.Text.Trim(), date.SelectedDate!.Value, start.Text) : null;
+        return win.ShowDialog() == true ? (entity.Text.Trim(), date.SelectedDate!.Value, start.Text, address.Text.Trim()) : null;
     }
 
     /// <summary>Ligne libre : catégorie, description, montant et date.</summary>
@@ -98,6 +108,41 @@ public static class Dialogs
         body.Children.Add(Field("Mode de paiement", method));
         Buttons(win, body, "Enregistrer", () => date.SelectedDate is not null);
         return win.ShowDialog() == true ? (date.SelectedDate!.Value, (string)method.SelectedItem) : null;
+    }
+
+    /// <summary>
+    /// Kilométrage d'une assemblée hybride ou en présentiel : km aller et retour (déjà calculés si possible), modifiables.
+    /// Null : pas de kilométrage.
+    /// </summary>
+    public static (decimal Out, decimal Back)? Kilometers(Window owner, string assembly, string address, FacturesAG.Core.RouteKm? computed, string note)
+    {
+        var (win, body) = Frame(owner, "Kilométrage");
+        body.Children.Add(new TextBlock { Text = assembly, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 2) });
+        body.Children.Add(new TextBlock { Text = address, Style = (Style)Application.Current.Resources["Help"], Margin = new Thickness(0, 0, 0, 12) });
+        var km = (decimal? v) => v is decimal d ? d.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) : "";
+        var outBox = new TextBox { Text = km(computed?.Out), Width = 120, HorizontalAlignment = HorizontalAlignment.Left };
+        var backBox = new TextBox { Text = km(computed?.Back), Width = 120, HorizontalAlignment = HorizontalAlignment.Left };
+        body.Children.Add(Field("Km aller (domicile → assemblée)", outBox));
+        body.Children.Add(Field("Km retour (assemblée → domicile)", backBox));
+        body.Children.Add(new TextBlock { Text = note, Style = (Style)Application.Current.Resources["Help"], TextWrapping = TextWrapping.Wrap, MaxWidth = 380, Margin = new Thickness(0, 0, 0, 8) });
+        var error = new TextBlock { Foreground = (System.Windows.Media.Brush)Application.Current.Resources["Danger"], Margin = new Thickness(0, 0, 0, 8) };
+        body.Children.Add(error);
+        decimal o = 0, b = 0;
+        static bool Parse(string text, out decimal value) =>
+            decimal.TryParse(text.Trim().Replace(',', '.'), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out value) && value >= 0;
+        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
+        var none = new Button { Content = "Pas de kilométrage", Style = (Style)Application.Current.Resources["Ghost"], IsCancel = true, Margin = new Thickness(0, 0, 8, 0) };
+        var ok = new Button { Content = "Ajouter à la facture", Style = (Style)Application.Current.Resources["Primary"], IsDefault = true };
+        ok.Click += (_, _) =>
+        {
+            if (!Parse(outBox.Text, out o) || !Parse(backBox.Text, out b)) { error.Text = "Entrez les km, par exemple 19.5 (0 s'il n'y en a pas)."; return; }
+            win.DialogResult = true;
+        };
+        row.Children.Add(none);
+        row.Children.Add(ok);
+        body.Children.Add(row);
+        win.Loaded += (_, _) => outBox.Focus();
+        return win.ShowDialog() == true ? (o, b) : null;
     }
 
     /// <summary>Courriel de la facture, à relire avant l'envoi : destinataire, objet, message (modifiables).</summary>

@@ -60,12 +60,25 @@ Le code est chiffré par Windows (DPAPI, lisible seulement par votre session) da
 `{échéance}`, `{nom}` et `{client}` sont remplacés par les valeurs de la facture. Essais : `FACTURES_AG_SMTP=hôte:port`
 envoie à un serveur local au lieu de Gmail.
 
+## Assemblée hybride ou en présentiel (avec adresse)
+
+Une assemblée qui a une adresse (collée d'ag-connect, ou « + Assemblée » avec le champ Adresse) :
+- commence **1 heure avant** l'heure annoncée (déplacement) ; l'heure de fin se saisit comme d'habitude ;
+- est facturée avec la grille **Hybride / présentiel** (Réglages → Grilles de tarifs), dans sa propre catégorie ;
+- s'écrit sur la facture « Ass. Hyb/Prés - SDC Les Jardins, 123 rue Principale, Laval ».
+
+À l'ajout, une fenêtre propose les **km aller** et **km retour** depuis l'« Adresse du domicile » des Réglages :
+distance routière en voiture calculée avec OpenStreetMap (Nominatim pour trouver les adresses, OSRM pour le trajet ;
+les deux adresses sont envoyées à ces services). Les km se corrigent avant l'ajout ; ils deviennent deux lignes
+« Kilométrage » (« 19.5 KM aller », « 19.5 KM retour ») au « Prix du km » des Réglages (0,70 $ par défaut). La distance
+est retenue pour chaque adresse : la prochaine assemblée au même endroit la reprend sans nouveau calcul.
+
 ## Règle de calcul (assemblée virtuelle)
 
 Taux horaire en vigueur à la date de l'assemblée × heures commencées, avec un minimum d'heures
 (par exemple 30 $/h, minimum 2 h : 2 h 04 → 3 h → 90 $). Les assemblées qui finissent après minuit sont gérées.
 Les factures finalisées ne changent jamais, même si la grille est modifiée ensuite.
-Pour l'instant, les assemblées hybrides (avec adresse) sont ignorées lors du collage.
+Les assemblées avec adresse suivent les règles de la section « Assemblée hybride ou en présentiel ».
 
 ## Mises à jour (automatiques et obligatoires)
 

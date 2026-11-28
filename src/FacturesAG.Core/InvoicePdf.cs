@@ -156,7 +156,7 @@ public static class InvoicePdf
                             }
                             else
                             {
-                                table.Cell().Element(Cell).Text(l.Entity);
+                                table.Cell().Element(Cell).Text(l.Label);
                                 if (!l.Quorum)
                                     table.Cell().ColumnSpan(2).Element(Cell).Text("quorum non atteint").FontColor(Muted);
                                 else
