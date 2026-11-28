@@ -245,6 +245,18 @@ public sealed class Store : IDisposable
         Query("SELECT key, value FROM settings", r => (Key: (string)r["key"], Value: (string)r["value"])).ToDictionary(x => x.Key, x => x.Value);
 
     /// <summary>
+    /// Point de départ des km : l'« Adresse de départ » des Réglages si elle est remplie, sinon l'adresse de
+    /// « Vos coordonnées » (adresse, puis ville, province, code postal). Vide si rien n'est rempli.
+    /// </summary>
+    public static string HomeAddress(IReadOnlyDictionary<string, string> settings)
+    {
+        var home = settings.GetValueOrDefault("home_address", "").Trim();
+        if (home.Length > 0) return home;
+        return string.Join(", ", new[] { "issuer_street", "issuer_city" }
+            .Select(k => settings.GetValueOrDefault(k, "").Trim()).Where(v => v.Length > 0));
+    }
+
+    /// <summary>
     /// Enregistre les réglages : tout est validé d'abord, puis écrit d'un seul coup (tout ou rien).
     /// Seules les valeurs qui changent sont écrites.
     /// </summary>

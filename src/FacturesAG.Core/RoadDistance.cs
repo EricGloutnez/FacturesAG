@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace FacturesAG.Core;
 
@@ -34,12 +35,34 @@ public static class RoadDistance
 
     private static async Task<(string Lat, string Lon)> GeocodeAsync(string address, string what, HttpClient http, CancellationToken cancel)
     {
-        var url = $"{Geocoder}?format=jsonv2&limit=1&countrycodes=ca&q={Uri.EscapeDataString(address.Trim())}";
-        using var doc = JsonDocument.Parse(await GetAsync(http, url, cancel));
-        if (doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() == 0)
-            throw new UserException($"Adresse {what} introuvable sur la carte : « {address.Trim()} ». Vérifiez-la ou entrez les km à la main.");
-        var first = doc.RootElement[0];
-        return (first.GetProperty("lat").GetString()!, first.GetProperty("lon").GetString()!);
+        var tries = SearchForms(address);
+        for (var i = 0; i < tries.Count; i++)
+        {
+            if (i > 0) await Task.Delay(TimeSpan.FromSeconds(1.1), cancel);
+            var url = $"{Geocoder}?format=jsonv2&limit=1&countrycodes=ca&q={Uri.EscapeDataString(tries[i])}";
+            using var doc = JsonDocument.Parse(await GetAsync(http, url, cancel));
+            if (doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() == 0) continue;
+            var first = doc.RootElement[0];
+            return (first.GetProperty("lat").GetString()!, first.GetProperty("lon").GetString()!);
+        }
+        throw new UserException($"Adresse {what} introuvable sur la carte : « {address.Trim()} ». Vérifiez-la ou entrez les km à la main.");
+    }
+
+    /// <summary>
+    /// Formes de l'adresse essayées l'une après l'autre : telle quelle, puis sans numéro d'appartement
+    /// (« 507-9805 Boul Leduc » → « 9805 Boul Leduc »), puis avec les abréviations écrites au long et sans code postal.
+    /// </summary>
+    public static IReadOnlyList<string> SearchForms(string address)
+    {
+        var full = Regex.Replace(address.Trim(), @"\s+", " ");
+        var noUnit = Regex.Replace(full, @"^(?:(?:(?:app(?:artement)?|apt|suite|bureau|unité)\b\.?|#)\s*\w+\s*[-,]?\s*|\w+\s*-\s*(?=\d))", "", RegexOptions.IgnoreCase);
+        var spelled = Regex.Replace(noUnit, @"\b(?:boul|blvd|bd)\b\.?", "boulevard", RegexOptions.IgnoreCase);
+        spelled = Regex.Replace(spelled, @"\b(?:av|ave)\b\.?", "avenue", RegexOptions.IgnoreCase);
+        spelled = Regex.Replace(spelled, @"\bch\b\.?", "chemin", RegexOptions.IgnoreCase);
+        spelled = Regex.Replace(spelled, @"\b(?:qc|que)\b\.?", "Québec", RegexOptions.IgnoreCase);
+        spelled = Regex.Replace(spelled, @"\s*,?\s*\b[A-Za-z]\d[A-Za-z]\s?\d[A-Za-z]\d\b", "");
+        spelled = Regex.Replace(spelled, @"[\s,-]+$", "");
+        return new[] { full, noUnit, spelled }.Where(f => f.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     private static async Task<decimal> RouteAsync((string Lat, string Lon) a, (string Lat, string Lon) b, HttpClient http, CancellationToken cancel)

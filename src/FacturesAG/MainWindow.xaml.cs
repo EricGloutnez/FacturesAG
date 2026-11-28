@@ -292,10 +292,10 @@ public partial class MainWindow : Window
     /// </summary>
     private async Task AskKilometersAsync(string entity, string address, string date)
     {
-        var home = _store.GetSettings().GetValueOrDefault("home_address", "").Trim();
+        var home = Store.HomeAddress(_store.GetSettings());
         RouteKm? km = null;
         string note;
-        if (home.Length == 0) note = "Entrez votre adresse de domicile dans les Réglages pour que les km soient calculés automatiquement.";
+        if (home.Length == 0) note = "Entrez votre adresse dans les Réglages (Vos coordonnées) pour que les km soient calculés automatiquement.";
         else if (_store.CachedDistance(home, address) is RouteKm known) { km = known; note = "Distance reprise d'une assemblée précédente à cette adresse."; }
         else
         {
@@ -804,7 +804,7 @@ public partial class MainWindow : Window
         ["issuer_street"] = "Votre adresse", ["issuer_city"] = "Votre ville", ["client_name"] = "Nom du client",
         ["client_email"] = "Courriel du client", ["client_street"] = "Adresse du client", ["client_city"] = "Ville du client",
         ["payment_terms"] = "Modes de paiement", ["footer"] = "Message de bas de page", ["next_number"] = "Prochain numéro",
-        ["home_address"] = "Adresse du domicile", ["km_rate"] = "Prix du km",
+        ["home_address"] = "Autre adresse de départ", ["km_rate"] = "Prix du km",
         ["email_from"] = "Adresse Gmail d'envoi", ["email_subject"] = "Objet du courriel", ["email_body"] = "Message du courriel",
     };
 

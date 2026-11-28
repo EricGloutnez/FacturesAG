@@ -369,9 +369,9 @@
               </WrapPanel>
               <TextBlock Text="Déplacements (assemblées hybrides ou en présentiel)" Style="{StaticResource H2}" Margin="0,12,0,4"/>
               <TextBlock Style="{StaticResource Help}" Margin="0,0,0,8" TextWrapping="Wrap"
-                         Text="Point de départ du calcul des km aller et retour (distance routière en voiture, calculée avec OpenStreetMap : votre adresse et celle de l'assemblée sont envoyées à ce service)."/>
+                         Text="Les km aller et retour partent de votre adresse (Vos coordonnées, ci-dessus) : distance routière en voiture, calculée avec OpenStreetMap (votre adresse et celle de l'assemblée sont envoyées à ce service). Remplissez « Autre adresse de départ » seulement si vous partez d'ailleurs."/>
               <WrapPanel>
-                <StackPanel Style="{StaticResource Field}" Width="440"><TextBlock Text="Adresse du domicile" Style="{StaticResource FieldLabel}"/><TextBox Tag="home_address"/></StackPanel>
+                <StackPanel Style="{StaticResource Field}" Width="440"><TextBlock Text="Autre adresse de départ (facultatif)" Style="{StaticResource FieldLabel}"/><TextBox Tag="home_address"/></StackPanel>
                 <StackPanel Style="{StaticResource Field}" Width="140"><TextBlock Text="Prix du km ($)" Style="{StaticResource FieldLabel}"/><TextBox Tag="km_rate"/></StackPanel>
               </WrapPanel>
               <TextBlock Text="Envoi par courriel (Gmail)" Style="{StaticResource H2}" Margin="0,12,0,4"/>

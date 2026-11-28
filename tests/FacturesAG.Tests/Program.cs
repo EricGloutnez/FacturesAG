@@ -98,6 +98,22 @@ var tests = new List<(string Name, Action Body)>
         using var none = new HttpClient(new FakeHttp(_ => "[]"));
         Throws<UserException>(() => RoadDistance.ComputeAsync("1 rue Maison", "nulle part", none, TimeSpan.Zero).GetAwaiter().GetResult(), "introuvable");
     }),
+    ("adresse de départ : coordonnées par défaut, formes de recherche tolérantes", () =>
+    {
+        var set = new Dictionary<string, string> { ["home_address"] = "", ["issuer_street"] = "12-345 Boul Test", ["issuer_city"] = "Laval, Qc, H7A 1A1" };
+        Eq("12-345 Boul Test, Laval, Qc, H7A 1A1", Store.HomeAddress(set));
+        set["home_address"] = " 9 rue Ailleurs ";
+        Eq("9 rue Ailleurs", Store.HomeAddress(set));
+        Eq("", Store.HomeAddress(new Dictionary<string, string>()));
+        var forms = RoadDistance.SearchForms("12-345 Boul Test, Laval, Qc, H7A 1A1");
+        Eq("12-345 Boul Test, Laval, Qc, H7A 1A1|345 Boul Test, Laval, Qc, H7A 1A1|345 boulevard Test, Laval, Québec", string.Join("|", forms));
+        Eq("345 avenue du Parc, Montréal", RoadDistance.SearchForms("app. 4, 345 av. du Parc, Montréal")[^1]);
+        Eq(1, RoadDistance.SearchForms("1 rue Simple").Count);
+        // L'adresse telle quelle est introuvable : la forme sans appartement est essayée.
+        using var http = new HttpClient(new FakeHttp(url =>
+            url.Contains("nominatim") ? (url.Contains("12-345") ? "[]" : """[{"lat":"45.5","lon":"-73.6"}]""") : """{"code":"Ok","routes":[{"distance":1000}]}"""));
+        Eq(new RouteKm(1m, 1m), RoadDistance.ComputeAsync("12-345 Boul Test, Laval", "1 rue Simple", http, TimeSpan.Zero).GetAwaiter().GetResult());
+    }),
     ("durée simple et passage de minuit", () =>
     {
         Eq(124, Billing.DurationMinutes("18:30", "20:34"));

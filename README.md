@@ -67,7 +67,9 @@ Une assemblée qui a une adresse (collée d'ag-connect, ou « + Assemblée » av
 - est facturée avec la grille **Hybride / présentiel** (Réglages → Grilles de tarifs), dans sa propre catégorie ;
 - s'écrit sur la facture « Ass. Hyb/Prés - SDC Les Jardins, 123 rue Principale, Laval ».
 
-À l'ajout, une fenêtre propose les **km aller** et **km retour** depuis l'« Adresse du domicile » des Réglages :
+À l'ajout, une fenêtre propose les **km aller** et **km retour** depuis votre adresse (Réglages → Vos coordonnées ;
+« Autre adresse de départ » la remplace si vous partez d'ailleurs). Un numéro d'appartement (« 507-9805 … ») ou une
+abréviation (« Boul », « Qc ») qui empêche de trouver l'adresse est retiré automatiquement pour la recherche :
 distance routière en voiture calculée avec OpenStreetMap (Nominatim pour trouver les adresses, OSRM pour le trajet ;
 les deux adresses sont envoyées à ces services). Les km se corrigent avant l'ajout ; ils deviennent deux lignes
 « Kilométrage » (« 19.5 KM aller », « 19.5 KM retour ») au « Prix du km » des Réglages (0,70 $ par défaut). La distance
