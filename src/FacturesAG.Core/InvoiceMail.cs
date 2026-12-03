@@ -69,6 +69,9 @@ public static class InvoiceMail
         attachment.ContentDisposition!.FileName = attachmentName;
         message.Attachments.Add(attachment);
 
+        // D'abord vérifier l'adresse et le mot de passe : la réponse exacte de Gmail est montrée en cas de refus.
+        await SmtpLogin.CheckAsync(server, sender.Address, NormalizeAppPassword(appPassword), cancel);
+
         using var client = new SmtpClient(server.Host, server.Port)
         {
             EnableSsl = server.Ssl,
@@ -85,7 +88,8 @@ public static class InvoiceMail
         }
         catch (SmtpException e)
         {
-            throw new UserException($"Le courriel n'a pas pu être envoyé. Vérifiez votre connexion Internet.\n\nDétail : {e.InnerException?.Message ?? e.Message}");
+            throw new UserException($"Le courriel n'a pas pu être envoyé.\n\nDétail : {e.Message}" +
+                                    (e.InnerException is { } inner ? $"\n{inner.Message}" : ""));
         }
     }
 }

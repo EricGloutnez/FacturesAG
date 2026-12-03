@@ -792,6 +792,17 @@ var tests = new List<(string Name, Action Body)>
         using var server = new FakeSmtp(acceptPassword: "autre");
         Throws<UserException>(() => InvoiceMail.SendAsync(server.Server, "moi@example.com", "", "mauvais", "client@example.com",
             "Objet", "Message", "f.pdf", [1]).GetAwaiter().GetResult(), "mot de passe d'application");
+        // La réponse exacte du serveur est montrée, et rien n'est envoyé.
+        Throws<UserException>(() => InvoiceMail.SendAsync(server.Server, "moi@example.com", "", "mauvais", "client@example.com",
+            "Objet", "Message", "f.pdf", [1]).GetAwaiter().GetResult(), "Username and Password not accepted");
+        Eq(0, server.Recipients.Count);
+    }),
+    ("courriel : serveur injoignable = message clair", () =>
+    {
+        var free = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        free.Start(); var port = ((System.Net.IPEndPoint)free.LocalEndpoint).Port; free.Stop();
+        Throws<UserException>(() => SmtpLogin.CheckAsync(new MailServer("127.0.0.1", port, false), "moi@example.com", "x")
+            .GetAwaiter().GetResult(), "Impossible de joindre");
     }),
     ("date d'envoi gardée avec la facture", () =>
     {
@@ -932,9 +943,18 @@ sealed class FakeSmtp : IDisposable
     public FakeSmtp(string acceptPassword)
     {
         _listener.Start();
+        // Plusieurs connexions de suite : la vérification du mot de passe, puis l'envoi.
         _task = Task.Run(async () =>
         {
+            while (true) { try { await Serve(acceptPassword); } catch (Exception) { return; } }
+        });
+    }
+
+    private async Task Serve(string acceptPassword)
+    {
+        {
             using var client = await _listener.AcceptTcpClientAsync();
+            LoggedIn = false;
             using var stream = client.GetStream();
             using var reader = new StreamReader(stream);
             using var writer = new StreamWriter(stream) { AutoFlush = true, NewLine = "\r\n" };
@@ -971,7 +991,7 @@ sealed class FakeSmtp : IDisposable
                 else if (cmd.StartsWith("QUIT")) { await writer.WriteLineAsync("221 bye"); break; }
                 else await writer.WriteLineAsync("250 ok");
             }
-        });
+        }
     }
 
     public void Dispose() { _listener.Stop(); try { _task.Wait(2000); } catch (AggregateException) { } }
