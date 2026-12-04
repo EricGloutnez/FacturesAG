@@ -75,6 +75,16 @@ les deux adresses sont envoyées à ces services). Les km se corrigent avant l'a
 « Kilométrage » (« 19.5 KM aller », « 19.5 KM retour ») au « Prix du km » des Réglages (0,70 $ par défaut). La distance
 est retenue pour chaque adresse : la prochaine assemblée au même endroit la reprend sans nouveau calcul.
 
+## Stationnement et reçus
+
+Dans la fenêtre « Kilométrage et stationnement » (à l'ajout d'une assemblée avec adresse), ou plus tard avec le bouton
+**+ Stationnement** sous l'assemblée : « + Paiement de stationnement » ajoute un montant payé (taxes incluses) et
+« Joindre le reçu… » son reçu PDF. Il peut y avoir plusieurs paiements pour la même assemblée. Chaque paiement devient
+une ligne « Stationnement - SDC … » (catégorie Stationnement) ; le bouton « 📎 Reçu » de la ligne ouvre le reçu.
+
+Les reçus sont copiés dans `Reçus\` (dossier des données) et **ajoutés comme pages à la fin du PDF de la facture** :
+un seul fichier, enregistré et envoyé par courriel. Un PDF abîmé ou protégé par mot de passe est refusé dès son choix.
+
 ## Règle de calcul (assemblée virtuelle)
 
 Taux horaire en vigueur à la date de l'assemblée × heures commencées, avec un minimum d'heures
@@ -99,7 +109,7 @@ Avant tout changement de structure de la base (migration), une copie est enregis
 ## Données
 
 `%LOCALAPPDATA%\Factures AG\` (soit `C:\Users\<vous>\AppData\Local\Factures AG`) : `factures-ag.db` (SQLite),
-`Factures\` (PDF) et `Sauvegardes\`. Pour sauvegarder, copiez ce dossier (bouton « Ouvrir le dossier » dans Réglages).
+`Factures\` (PDF), `Reçus\` et `Sauvegardes\`. Pour sauvegarder, copiez ce dossier (bouton « Ouvrir le dossier » dans Réglages).
 
 Ce dossier est utilisé plutôt que Documents parce que la protection « Accès contrôlé aux dossiers » de Windows
 Defender bloque les programmes inconnus qui écrivent dans Documents ou sur le Bureau.

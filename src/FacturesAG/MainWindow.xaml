@@ -151,8 +151,12 @@
                           <ComboBox IsEditable="True" Text="{Binding Category, UpdateSourceTrigger=LostFocus}" VerticalAlignment="Center" Margin="0,0,8,0" Padding="6,5"
                                     ItemsSource="{Binding DataContext.Categories, RelativeSource={RelativeSource AncestorType=Window}}" ToolTip="Catégorie"/>
                           <TextBox Grid.Column="1" Style="{StaticResource CellBox}" Text="{Binding Description, UpdateSourceTrigger=LostFocus}" VerticalAlignment="Center" Margin="0,0,8,0" ToolTip="Description"/>
-                          <TextBox Grid.Column="2" Style="{StaticResource CellBox}" Text="{Binding AmountText, UpdateSourceTrigger=LostFocus}" TextAlignment="Right" FontWeight="SemiBold"
-                                   HorizontalAlignment="Right" Width="110" VerticalAlignment="Center" ToolTip="Montant"/>
+                          <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <Button Content="📎 Reçu" Style="{StaticResource Ghost}" Padding="6,2" Margin="0,0,6,0" Click="OpenReceipt_Click" Tag="{Binding}"
+                                    ToolTip="Ouvrir le reçu PDF (ajouté à la fin du PDF de la facture)" Visibility="{Binding HasReceipt, Converter={StaticResource Vis}}"/>
+                            <TextBox Style="{StaticResource CellBox}" Text="{Binding AmountText, UpdateSourceTrigger=LostFocus}" TextAlignment="Right" FontWeight="SemiBold"
+                                     Width="110" VerticalAlignment="Center" ToolTip="Montant"/>
+                          </StackPanel>
                         </Grid>
                         <!-- Assemblée calculée -->
                         <Grid Grid.ColumnSpan="6" Visibility="{Binding IsAssembly, Converter={StaticResource Vis}}">
@@ -163,6 +167,9 @@
                         <StackPanel Margin="0,0,8,0">
                           <TextBox Style="{StaticResource CellBox}" Text="{Binding Entity, UpdateSourceTrigger=LostFocus}"/>
                           <TextBlock Text="{Binding Detail}" Style="{StaticResource Help}" Margin="7,0,0,0"/>
+                          <Button Content="+ Stationnement" Style="{StaticResource Ghost}" Padding="6,1" Margin="4,2,0,0" HorizontalAlignment="Left"
+                                  Click="AddParking_Click" Tag="{Binding}" ToolTip="Ajouter un ou plusieurs paiements de stationnement avec leur reçu PDF"
+                                  Visibility="{Binding IsOnSite, Converter={StaticResource Vis}}"/>
                         </StackPanel>
                         <DatePicker Grid.Column="1" SelectedDate="{Binding Date}" VerticalAlignment="Center" Margin="0,0,8,0" BorderThickness="0"/>
                         <TextBox Grid.Column="2" Style="{StaticResource CellBox}" Text="{Binding Start, UpdateSourceTrigger=LostFocus}" VerticalAlignment="Center" Margin="0,0,8,0" ToolTip="Ex. : 18:30, 18h30 ou 1830"/>

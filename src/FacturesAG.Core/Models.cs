@@ -5,7 +5,7 @@ public sealed record Rate(long Id, string Category, string EffectiveFrom, decima
 /// <summary>Une ligne de facture telle qu'affichée : montant calculé (ou forcé) et description à jour.</summary>
 public sealed record LineView(
     long Id, string Category, string? Entity, string Date, string Start, string End, bool Quorum,
-    decimal? Override, decimal? Computed, decimal? Amount, string Description, string? Address = null)
+    decimal? Override, decimal? Computed, decimal? Amount, string Description, string? Address = null, string? Receipt = null)
 {
     /// <summary>Nom affiché : l'entité, ou « Ass. Hyb/Prés - entité, adresse » pour une assemblée avec adresse.</summary>
     public string Label => Billing.LineLabel(Entity ?? "", Address);

@@ -15,6 +15,7 @@ public partial class MainWindow : Window
 {
     private readonly string _dataDir;
     private readonly string _pdfDir;
+    private readonly string _receiptsDir;
     private readonly Store _store;
     private readonly ObservableCollection<LineRow> _lines = [];
     private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(6) };
@@ -26,6 +27,7 @@ public partial class MainWindow : Window
         // ne bloque jamais, contrairement à Documents ou au Bureau. Modifiable avec FACTURES_AG_DATA (essais).
         _dataDir = AppRuntime.DataDir;
         _pdfDir = Path.Combine(_dataDir, "Factures");
+        _receiptsDir = Path.Combine(_dataDir, Receipts.FolderName);
         Title = AppRuntime.WindowTitle;
         TestBanner.Visibility = AppRuntime.IsTestData ? Visibility.Visible : Visibility.Collapsed;
         TestBannerText.Text = $"DONNÉES D'ESSAI — ce ne sont pas vos vraies factures ({_dataDir})";
@@ -310,11 +312,40 @@ public partial class MainWindow : Window
             catch (UserException ex) { note = ex.Message; }
             finally { Mouse.OverrideCursor = null; }
         }
-        if (Dialogs.Kilometers(this, Billing.LineLabel(entity, address), $"Depuis : {(home.Length > 0 ? home : "domicile à définir")}", km, note) is not var (o, b)) return;
+        if (Dialogs.Kilometers(this, Billing.LineLabel(entity, address), $"Depuis : {(home.Length > 0 ? home : "domicile à définir")}", km, note) is not var (o, b, parking)) return;
+        // Les reçus sont copiés d'abord : un PDF refusé n'ajoute rien à la facture.
+        var payments = ImportReceipts(parking);
         // Les km corrigés à la main sont retenus pour la prochaine assemblée à cette adresse.
         if (home.Length > 0 && (o > 0 || b > 0)) _store.SaveDistance(home, address, new RouteKm(o, b));
         _store.AddKilometers(date, o, b);
+        if (payments.Count > 0) _store.AddParking(entity, date, payments);
         LoadDraft();
+    }
+
+    /// <summary>Copie les reçus choisis dans le dossier « Reçus » des données (PDF vérifiés).</summary>
+    private List<(decimal Amount, string? Receipt)> ImportReceipts(IEnumerable<Dialogs.ParkingPayment> parking) =>
+        parking.Select(p => (p.Amount, p.ReceiptFile is string f ? Receipts.Import(f, _receiptsDir) : null)).ToList();
+
+    /// <summary>Ajoute un ou plusieurs paiements de stationnement à une assemblée déjà sur la facture.</summary>
+    private void AddParking_Click(object sender, RoutedEventArgs e)
+    {
+        if (((Button)sender).Tag is not LineRow row || row.View.Entity is not string entity) return;
+        try
+        {
+            if (Dialogs.Parking(this, row.Label) is not { } parking) return;
+            _store.AddParking(entity, row.View.Date, ImportReceipts(parking));
+            LoadDraft();
+        }
+        catch (Exception ex) { Error(ex); }
+    }
+
+    /// <summary>Ouvre le reçu PDF joint à une ligne.</summary>
+    private void OpenReceipt_Click(object sender, RoutedEventArgs e)
+    {
+        if (((Button)sender).Tag is not LineRow { Receipt: string name }) return;
+        var file = Path.Combine(_receiptsDir, name);
+        if (File.Exists(file)) OpenFile(file);
+        else Error(new UserException($"Le reçu « {name} » est introuvable dans le dossier « {Receipts.FolderName} » de vos données."));
     }
 
     private void DeleteLine_Click(object sender, RoutedEventArgs e)
@@ -375,7 +406,7 @@ public partial class MainWindow : Window
         {
             var file = Path.Combine(Path.GetTempPath(), "Factures AG - apercu.pdf");
             var date = FinalizeDate.SelectedDate is DateTime d ? Fmt.Iso(d) : null;
-            File.WriteAllBytes(file, InvoicePdf.Generate(_store.DraftAsInvoice(date, SelectedPaymentDays), _store.GetSettings()));
+            File.WriteAllBytes(file, Receipts.InvoiceWithReceipts(_store.DraftAsInvoice(date, SelectedPaymentDays), _store.GetSettings(), _receiptsDir));
             OpenFile(file);
         }
         catch (Exception ex) { Error(ex); }
@@ -477,7 +508,7 @@ public partial class MainWindow : Window
     {
         var file = PdfPath(inv);
         var temp = file + ".tmp";
-        File.WriteAllBytes(temp, InvoicePdf.Generate(inv, _store.GetSettings()));
+        File.WriteAllBytes(temp, Receipts.InvoiceWithReceipts(inv, _store.GetSettings(), _receiptsDir));
         try
         {
             if (keepPrevious && File.Exists(file))
@@ -610,7 +641,7 @@ public partial class MainWindow : Window
                 try
                 {
                     // Le PDF joint est toujours celui de la facture telle qu'elle est enregistrée.
-                    var pdf = InvoicePdf.Generate(_store.GetInvoice(id), _store.GetSettings());
+                    var pdf = Receipts.InvoiceWithReceipts(_store.GetInvoice(id), _store.GetSettings(), _receiptsDir);
                     await InvoiceMail.SendAsync(MailServer.Current, from, s.GetValueOrDefault("issuer_name", ""), password,
                         mail.To, mail.Subject, mail.Body, attachmentName, pdf);
                 }
@@ -675,7 +706,7 @@ public partial class MainWindow : Window
             await InvoiceMail.SendAsync(MailServer.Current, from, s.GetValueOrDefault("issuer_name", ""), password, from,
                 "Factures AG · courriel d'essai", "Ce courriel confirme que Factures AG peut envoyer vos factures depuis votre compte Gmail.\n\n" +
                 "Pièce jointe : aperçu de la facture en cours (pas encore finalisée).",
-                "Apercu-facture-en-cours.pdf", InvoicePdf.Generate(_store.DraftAsInvoice(), s));
+                "Apercu-facture-en-cours.pdf", Receipts.InvoiceWithReceipts(_store.DraftAsInvoice(), s, _receiptsDir));
             MessageBox.Show(this, $"Courriel d'essai envoyé à {from}.\n\nVérifiez votre boîte de réception : l'envoi des factures est prêt.", "Factures AG",
                 MessageBoxButton.OK, MessageBoxImage.Information);
         }

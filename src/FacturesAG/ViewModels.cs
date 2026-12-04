@@ -65,6 +65,11 @@ public sealed class LineRow : Observable
 
     public string Placeholder => _view.Computed is decimal c ? c.ToString("0.00", CultureInfo.InvariantCulture) : "—";
     public bool ShowPlaceholder => _override.Length == 0;
+    /// <summary>Assemblée hybride ou en présentiel (avec adresse) : on peut y ajouter du stationnement.</summary>
+    public bool IsOnSite => !_view.IsFree && !string.IsNullOrWhiteSpace(_view.Address);
+    public string Label => _view.Label;
+    public string? Receipt => _view.Receipt;
+    public bool HasReceipt => !string.IsNullOrEmpty(_view.Receipt);
     public string Detail => _view.Address is { Length: > 0 } a ? $"📍 {a} · {_view.Detail}" : _view.Detail;
     public bool IsMissing => _view.Amount is null;
     public bool IsForced => _view.Override is not null;

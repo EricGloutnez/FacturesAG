@@ -110,13 +110,16 @@ public static class Dialogs
         return win.ShowDialog() == true ? (date.SelectedDate!.Value, (string)method.SelectedItem) : null;
     }
 
+    /// <summary>Un paiement de stationnement : montant (taxes incluses) et reçu PDF choisi sur l'ordinateur (ou null).</summary>
+    public sealed record ParkingPayment(decimal Amount, string? ReceiptFile);
+
     /// <summary>
-    /// Kilométrage d'une assemblée hybride ou en présentiel : km aller et retour (déjà calculés si possible), modifiables.
-    /// Null : pas de kilométrage.
+    /// Kilométrage et stationnement d'une assemblée hybride ou en présentiel : km aller et retour (déjà calculés si possible),
+    /// modifiables, et un ou plusieurs paiements de stationnement avec leur reçu. Null : rien à ajouter.
     /// </summary>
-    public static (decimal Out, decimal Back)? Kilometers(Window owner, string assembly, string address, FacturesAG.Core.RouteKm? computed, string note)
+    public static (decimal Out, decimal Back, List<ParkingPayment> Parking)? Kilometers(Window owner, string assembly, string address, FacturesAG.Core.RouteKm? computed, string note)
     {
-        var (win, body) = Frame(owner, "Kilométrage");
+        var (win, body) = Frame(owner, "Kilométrage et stationnement");
         body.Children.Add(new TextBlock { Text = assembly, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 2) });
         body.Children.Add(new TextBlock { Text = address, Style = (Style)Application.Current.Resources["Help"], Margin = new Thickness(0, 0, 0, 12) });
         var km = (decimal? v) => v is decimal d ? d.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) : "";
@@ -124,25 +127,120 @@ public static class Dialogs
         var backBox = new TextBox { Text = km(computed?.Back), Width = 120, HorizontalAlignment = HorizontalAlignment.Left };
         body.Children.Add(Field("Km aller (domicile → assemblée)", outBox));
         body.Children.Add(Field("Km retour (assemblée → domicile)", backBox));
-        body.Children.Add(new TextBlock { Text = note, Style = (Style)Application.Current.Resources["Help"], TextWrapping = TextWrapping.Wrap, MaxWidth = 380, Margin = new Thickness(0, 0, 0, 8) });
-        var error = new TextBlock { Foreground = (System.Windows.Media.Brush)Application.Current.Resources["Danger"], Margin = new Thickness(0, 0, 0, 8) };
+        body.Children.Add(new TextBlock { Text = note, Style = (Style)Application.Current.Resources["Help"], TextWrapping = TextWrapping.Wrap, MaxWidth = 420, Margin = new Thickness(0, 0, 0, 8) });
+        var collectParking = ParkingEditor(win, body, startWithRow: false);
+        var error = new TextBlock { Foreground = (System.Windows.Media.Brush)Application.Current.Resources["Danger"], Margin = new Thickness(0, 0, 0, 8), TextWrapping = TextWrapping.Wrap, MaxWidth = 420 };
         body.Children.Add(error);
         decimal o = 0, b = 0;
-        static bool Parse(string text, out decimal value) =>
-            decimal.TryParse(text.Trim().Replace(',', '.'), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out value) && value >= 0;
+        List<ParkingPayment> parking = [];
         var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
-        var none = new Button { Content = "Pas de kilométrage", Style = (Style)Application.Current.Resources["Ghost"], IsCancel = true, Margin = new Thickness(0, 0, 8, 0) };
+        var none = new Button { Content = "Rien à ajouter", Style = (Style)Application.Current.Resources["Ghost"], IsCancel = true, Margin = new Thickness(0, 0, 8, 0) };
         var ok = new Button { Content = "Ajouter à la facture", Style = (Style)Application.Current.Resources["Primary"], IsDefault = true };
         ok.Click += (_, _) =>
         {
-            if (!Parse(outBox.Text, out o) || !Parse(backBox.Text, out b)) { error.Text = "Entrez les km, par exemple 19.5 (0 s'il n'y en a pas)."; return; }
+            if (!ParseAmount(outBox.Text, out o) || !ParseAmount(backBox.Text, out b)) { error.Text = "Entrez les km, par exemple 19.5 (0 s'il n'y en a pas)."; return; }
+            if (collectParking(out parking) is string problem) { error.Text = problem; return; }
             win.DialogResult = true;
         };
         row.Children.Add(none);
         row.Children.Add(ok);
         body.Children.Add(row);
         win.Loaded += (_, _) => outBox.Focus();
-        return win.ShowDialog() == true ? (o, b) : null;
+        return win.ShowDialog() == true ? (o, b, parking) : null;
+    }
+
+    /// <summary>Stationnement ajouté plus tard à une assemblée : un ou plusieurs paiements avec leur reçu.</summary>
+    public static List<ParkingPayment>? Parking(Window owner, string assembly)
+    {
+        var (win, body) = Frame(owner, "Stationnement");
+        body.Children.Add(new TextBlock { Text = assembly, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 12) });
+        var collect = ParkingEditor(win, body, startWithRow: true);
+        var error = new TextBlock { Foreground = (System.Windows.Media.Brush)Application.Current.Resources["Danger"], Margin = new Thickness(0, 0, 0, 8), TextWrapping = TextWrapping.Wrap, MaxWidth = 420 };
+        body.Children.Add(error);
+        List<ParkingPayment> parking = [];
+        Buttons(win, body, "Ajouter à la facture", () =>
+        {
+            if (collect(out parking) is string problem) { error.Text = problem; return false; }
+            if (parking.Count == 0) { error.Text = "Ajoutez au moins un paiement."; return false; }
+            return true;
+        });
+        return win.ShowDialog() == true ? parking : null;
+    }
+
+    private delegate string? ParkingCollector(out List<ParkingPayment> payments);
+
+    private static bool ParseAmount(string text, out decimal value) =>
+        decimal.TryParse(text.Trim().Replace(',', '.').Replace("$", "").Replace(" ", ""), System.Globalization.NumberStyles.Number,
+            System.Globalization.CultureInfo.InvariantCulture, out value) && value >= 0;
+
+    /// <summary>
+    /// Section « Stationnement » : une rangée par paiement (montant, reçu PDF, retirer) et « + Paiement de stationnement ».
+    /// Retourne de quoi lire les paiements saisis (ou un message d'erreur).
+    /// </summary>
+    private static ParkingCollector ParkingEditor(Window win, StackPanel body, bool startWithRow)
+    {
+        body.Children.Add(new TextBlock { Text = "Stationnement", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 2) });
+        body.Children.Add(new TextBlock
+        {
+            Text = "Montant payé, taxes incluses, et son reçu PDF. Les reçus sont ajoutés à la fin du PDF de la facture.",
+            Style = (Style)Application.Current.Resources["Help"], TextWrapping = TextWrapping.Wrap, MaxWidth = 420, Margin = new Thickness(0, 0, 0, 6),
+        });
+        var rows = new StackPanel();
+        body.Children.Add(rows);
+        var entries = new List<(TextBox Amount, Func<string?> File)>();
+
+        void AddRow()
+        {
+            var line = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
+            var amount = new TextBox { Width = 90, VerticalContentAlignment = VerticalAlignment.Center };
+            amount.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, "Montant du stationnement");
+            string? file = null;
+            var fileLabel = new TextBlock { Text = "aucun reçu", Style = (Style)Application.Current.Resources["Help"], VerticalAlignment = VerticalAlignment.Center, Width = 170, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(8, 0, 8, 0) };
+            var choose = new Button { Content = "Joindre le reçu…", Style = (Style)Application.Current.Resources["Ghost"], Margin = new Thickness(0, 0, 4, 0) };
+            choose.Click += (_, _) =>
+            {
+                var dlg = new Microsoft.Win32.OpenFileDialog { Title = "Reçu de stationnement (PDF)", Filter = "Reçu PDF (*.pdf)|*.pdf" };
+                if (dlg.ShowDialog(win) != true) return;
+                try { FacturesAG.Core.Receipts.Check(dlg.FileName); }
+                catch (FacturesAG.Core.UserException ex)
+                {
+                    MessageBox.Show(win, ex.Message, "Reçu refusé", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                file = dlg.FileName;
+                fileLabel.Text = "📎 " + System.IO.Path.GetFileName(file);
+                fileLabel.ToolTip = file;
+            };
+            var remove = new Button { Content = "✕", Style = (Style)Application.Current.Resources["Ghost"], ToolTip = "Retirer ce paiement" };
+            var entry = (amount, (Func<string?>)(() => file));
+            remove.Click += (_, _) => { rows.Children.Remove(line); entries.Remove(entry); };
+            line.Children.Add(new TextBlock { Text = "$", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) });
+            line.Children.Add(amount);
+            line.Children.Add(fileLabel);
+            line.Children.Add(choose);
+            line.Children.Add(remove);
+            rows.Children.Add(line);
+            entries.Add(entry);
+            amount.Focus();
+        }
+
+        var add = new Button { Content = "+ Paiement de stationnement", Style = (Style)Application.Current.Resources["Ghost"], HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
+        add.Click += (_, _) => AddRow();
+        body.Children.Add(add);
+        if (startWithRow) win.Loaded += (_, _) => AddRow();
+
+        return (out List<ParkingPayment> payments) =>
+        {
+            payments = [];
+            foreach (var (amountBox, file) in entries)
+            {
+                if (amountBox.Text.Trim().Length == 0 && file() is null) continue; // rangée laissée vide
+                if (!ParseAmount(amountBox.Text, out var value) || value <= 0)
+                    return "Entrez le montant de chaque stationnement, par exemple 12.50.";
+                payments.Add(new ParkingPayment(value, file()));
+            }
+            return null;
+        };
     }
 
     /// <summary>Courriel de la facture, à relire avant l'envoi : destinataire, objet, message (modifiables).</summary>

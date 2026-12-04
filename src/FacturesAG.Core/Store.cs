@@ -14,6 +14,7 @@ public sealed class Store : IDisposable
     public const string CategorieVirtuelle = "Assemblée Virtuelle";
     public const string CategorieHybride = "Assemblée Hybride/Présentiel";
     public const string CategorieKilometrage = "Kilométrage";
+    public const string CategorieStationnement = "Stationnement";
 
     /// <summary>Catégories qui ont leur grille de tarifs.</summary>
     public static readonly IReadOnlyList<string> RateCategories = [CategorieVirtuelle, CategorieHybride];
@@ -92,6 +93,10 @@ public sealed class Store : IDisposable
             CREATE TABLE IF NOT EXISTS distances (
               home TEXT NOT NULL, address TEXT NOT NULL, km_out REAL NOT NULL, km_back REAL NOT NULL,
               PRIMARY KEY (home, address));
+            """),
+        // 0.7.0 : reçu PDF joint à une ligne (stationnement), nom du fichier dans le dossier « Reçus ».
+        new(5, """
+            ALTER TABLE lines ADD COLUMN receipt TEXT;
             """),
     ];
 
@@ -324,11 +329,11 @@ public sealed class Store : IDisposable
     private long WorkingId() => EditingId() ?? DraftId();
 
     private sealed record RawLine(long Id, string Category, string? Entity, string Date, string Start, string End, bool Quorum,
-        long? OverrideCents, long? AmountCents, string? Description, string? Address);
+        long? OverrideCents, long? AmountCents, string? Description, string? Address, string? Receipt);
 
     private static RawLine ReadLine(SqliteDataReader r) => new(
         (long)r["id"], (string)r["category"], Str(r, "entity"), Str(r, "date") ?? "", Str(r, "start") ?? "", Str(r, "end_time") ?? "",
-        (long)r["quorum"] != 0, Long(r, "override_cents"), Long(r, "amount_cents"), Str(r, "description"), Str(r, "address"));
+        (long)r["quorum"] != 0, Long(r, "override_cents"), Long(r, "amount_cents"), Str(r, "description"), Str(r, "address"), Str(r, "receipt"));
 
     private static LineView Present(RawLine l, IReadOnlyList<Rate> rates)
     {
@@ -336,7 +341,7 @@ public sealed class Store : IDisposable
         decimal? amount = l.OverrideCents is long o ? FromCents(o) : l.AmountCents is long a ? FromCents(a) : computed;
         var description = l.Description ?? (l.Entity is not null ? Billing.DescribeLine(l.Entity, l.Start, l.End, l.Quorum, l.Address) : "");
         return new LineView(l.Id, l.Category, l.Entity, l.Date, l.Start, l.End, l.Quorum,
-            l.OverrideCents is long ov ? FromCents(ov) : null, computed, amount, description, l.Address);
+            l.OverrideCents is long ov ? FromCents(ov) : null, computed, amount, description, l.Address, l.Receipt);
     }
 
     private List<LineView> LinesOf(long invoiceId)
@@ -399,6 +404,28 @@ public sealed class Store : IDisposable
         });
     }
 
+    /// <summary>Libellé des lignes de stationnement d'une assemblée.</summary>
+    public static string ParkingLabel(string entity) => $"Stationnement - {entity.Trim()}";
+
+    /// <summary>
+    /// Stationnement d'une assemblée : une ligne « Stationnement - entité » par paiement, au montant du reçu (taxes incluses),
+    /// avec le nom du reçu PDF déjà copié dans le dossier des reçus (ou null). Retourne le nombre de lignes ajoutées.
+    /// </summary>
+    public int AddParking(string entity, string date, IReadOnlyList<(decimal Amount, string? Receipt)> payments)
+    {
+        if (string.IsNullOrWhiteSpace(entity)) throw new UserException("Le nom de l'entité juridique est requis.");
+        if (payments.Any(p => p.Amount <= 0)) throw new UserException("Chaque montant de stationnement doit être plus grand que 0 $.");
+        return InTransaction(() =>
+        {
+            foreach (var (amount, receipt) in payments)
+            {
+                var id = AddFreeLine(CategorieStationnement, ParkingLabel(entity), amount, date);
+                if (receipt is not null) Exec("UPDATE lines SET receipt = $1 WHERE id = $2", receipt, id);
+            }
+            return payments.Count;
+        });
+    }
+
     private static string AddressKey(string address) => string.Join(' ', address.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToLowerInvariant();
 
     /// <summary>Distance déjà calculée pour ce domicile et cette adresse (pour ne pas refaire le calcul), ou null.</summary>
@@ -429,7 +456,7 @@ public sealed class Store : IDisposable
     /// <summary>Catégories déjà utilisées (pour proposer une liste lors de la saisie d'une ligne libre).</summary>
     public List<string> KnownCategories() =>
         Query("SELECT DISTINCT category FROM lines ORDER BY category", r => (string)r["category"])
-            .Union([CategorieVirtuelle, CategorieHybride, "Formation", CategorieKilometrage, "Per Diem"]).Distinct().OrderBy(c => c, StringComparer.CurrentCulture).ToList();
+            .Union([CategorieVirtuelle, CategorieHybride, "Formation", CategorieKilometrage, CategorieStationnement, "Per Diem"]).Distinct().OrderBy(c => c, StringComparer.CurrentCulture).ToList();
 
     public PasteResult AddFromAgConnect(IEnumerable<AgConnectItem> items) => InTransaction(() =>
     {
@@ -550,6 +577,7 @@ public sealed class Store : IDisposable
             id = (long)r["id"], category = (string)r["category"], entity = Str(r, "entity"), date = Str(r, "date"), start = Str(r, "start"),
             end_time = Str(r, "end_time"), quorum = (long)r["quorum"], override_cents = Long(r, "override_cents"),
             amount_cents = Long(r, "amount_cents"), description = Str(r, "description"), address = Str(r, "address"),
+            receipt = Str(r, "receipt"),
         }, id);
         var snapshot = JsonSerializer.Serialize(new { inv.status, inv.invoice_date, inv.paid_at, inv.payment_method, inv.total_cents, inv.payment_days, lines });
         Exec("UPDATE invoices SET editing = 1, snapshot = $1 WHERE id = $2", snapshot, id);
@@ -600,10 +628,11 @@ public sealed class Store : IDisposable
             Exec("DELETE FROM lines WHERE invoice_id = $1", id);
             foreach (var l in s.GetProperty("lines").EnumerateArray())
             {
-                // « address » manque dans les copies faites avant la version 0.6.0.
-                Exec("INSERT INTO lines (id, invoice_id, category, entity, date, start, end_time, quorum, override_cents, amount_cents, description, address) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+                // « address » manque dans les copies faites avant la version 0.6.0, « receipt » avant la 0.7.0.
+                Exec("INSERT INTO lines (id, invoice_id, category, entity, date, start, end_time, quorum, override_cents, amount_cents, description, address, receipt) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
                     V(l, "id"), id, V(l, "category"), V(l, "entity"), V(l, "date"), V(l, "start"), V(l, "end_time"), V(l, "quorum"),
-                    V(l, "override_cents"), V(l, "amount_cents"), V(l, "description"), l.TryGetProperty("address", out _) ? V(l, "address") : null);
+                    V(l, "override_cents"), V(l, "amount_cents"), V(l, "description"), l.TryGetProperty("address", out _) ? V(l, "address") : null,
+                    l.TryGetProperty("receipt", out _) ? V(l, "receipt") : null);
             }
             Exec("UPDATE invoices SET status = $1, invoice_date = $2, paid_at = $3, payment_method = $4, total_cents = $5, payment_days = $6, editing = 0, snapshot = NULL WHERE id = $7",
                 V(s, "status"), V(s, "invoice_date"), V(s, "paid_at"), V(s, "payment_method"), V(s, "total_cents"), V(s, "payment_days"), id);

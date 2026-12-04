@@ -1,6 +1,7 @@
 ﻿// Tests de FacturesAG.Core, sans dépendance : dotnet run --project tests/FacturesAG.Tests
 // Toutes les données (noms, adresses, taux) sont fictives.
 using FacturesAG.Core;
+using QuestPDF.Fluent;
 
 var rates = new List<Rate>
 {
@@ -74,6 +75,69 @@ var tests = new List<(string Name, Action Body)>
         Throws<UserException>(() => s.UpdateSettings(new Dictionary<string, string> { ["km_rate"] = "abc" }), "prix du km");
         s.UpdateSettings(new Dictionary<string, string> { ["km_rate"] = "0,72" });
         Eq("0.72", s.GetSettings()["km_rate"]);
+    }),
+    ("stationnement : une ligne par paiement, reçu gardé, rouvrir/annuler", () =>
+    {
+        using var s = Fresh();
+        s.AddRate("2024-01-01", 60m, 2m, Store.CategorieHybride);
+        var id = s.AddLine("SDC P", "2026-10-05", "18:00", "20:00", address: "1 rue Test, Laval");
+        Eq(2, s.AddParking("SDC P", "2026-10-05", new List<(decimal, string?)> { (12.50m, "r1.pdf"), (4m, null) }));
+        var lines = s.GetDraft().Lines;
+        var p = lines.Where(l => l.Category == Store.CategorieStationnement).ToList();
+        Eq(2, p.Count);
+        Eq("Stationnement - SDC P", p[0].Description);
+        Eq<decimal?>(12.50m, p[0].Amount); Eq("r1.pdf", p[0].Receipt);
+        Eq<decimal?>(4m, p[1].Amount); Eq<string?>(null, p[1].Receipt);
+        Eq(id, lines[0].Id);                                            // l'assemblée d'abord, puis ses frais
+        Throws<UserException>(() => s.AddParking("SDC P", "2026-10-05", new List<(decimal, string?)> { (0m, null) }), "plus grand que 0");
+        True(s.KnownCategories().Contains(Store.CategorieStationnement), "catégorie proposée");
+        var inv = s.Finalize("2026-10-31");
+        s.Reopen(inv);
+        s.CancelReopen();
+        Eq("r1.pdf", s.GetInvoice(inv).Lines.Single(l => l.Amount == 12.50m).Receipt);
+    }),
+    ("reçus PDF : vérifiés, copiés, ajoutés à la fin de la facture", () =>
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "fag-recus-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            static byte[] Pdf(int pages, string text)
+            {
+                QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
+                var doc = QuestPDF.Fluent.Document.Create(c =>
+                {
+                    for (var i = 0; i < pages; i++)
+                    {
+                        var n = i + 1;
+                        c.Page(pg => pg.Content().Text($"{text} {n}"));
+                    }
+                });
+                return doc.GeneratePdf();
+            }
+            var src = Path.Combine(dir, "reçu stationnement.pdf");
+            File.WriteAllBytes(src, Pdf(2, "Reçu"));
+            var notPdf = Path.Combine(dir, "photo.pdf");
+            File.WriteAllText(notPdf, "pas un pdf");
+            Throws<UserException>(() => Receipts.Import(notPdf, Path.Combine(dir, "Reçus")), "n'est pas un fichier PDF");
+            var name = Receipts.Import(src, Path.Combine(dir, "Reçus"), new DateTime(2026, 10, 5, 9, 0, 0));
+            Eq("20261005-090000_re-u-stationnement.pdf".Length, name.Length);
+            var again = Receipts.Import(src, Path.Combine(dir, "Reçus"), new DateTime(2026, 10, 5, 9, 0, 0));
+            True(again != name, "deux copies du même reçu ne s'écrasent pas");
+
+            using var s = Fresh();
+            s.AddFreeLine("Formation", "Formation", 100m, "2026-10-01");
+            s.AddParking("SDC P", "2026-10-02", new List<(decimal, string?)> { (10m, name), (5m, again) });
+            var invId = s.Finalize("2026-10-31");
+            var inv = s.GetInvoice(invId);
+            var plain = InvoicePdf.Generate(inv, s.GetSettings());
+            var merged = Receipts.InvoiceWithReceipts(inv, s.GetSettings(), Path.Combine(dir, "Reçus"));
+            static int Pages(byte[] pdf) => System.Text.RegularExpressions.Regex.Matches(System.Text.Encoding.Latin1.GetString(pdf), @"/Type\s*/Page[^s]").Count;
+            Eq(Pages(plain) + 4, Pages(merged));                         // la facture puis 2 reçus de 2 pages
+            File.Delete(Path.Combine(dir, "Reçus", again));
+            Throws<UserException>(() => Receipts.InvoiceWithReceipts(inv, s.GetSettings(), Path.Combine(dir, "Reçus")), "introuvable");
+        }
+        finally { Directory.Delete(dir, true); }
     }),
     ("kilométrage : distances retenues par adresse et par domicile", () =>
     {

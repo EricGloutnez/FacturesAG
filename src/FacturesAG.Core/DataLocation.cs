@@ -80,7 +80,7 @@ public static class DataLocation
 
     /// <summary>
     /// Copie les données vers <paramref name="target"/> : base (copie cohérente, depuis la base ouverte),
-    /// PDF et sauvegardes. Une base déjà présente dans la cible est d'abord mise de côté dans ses Sauvegardes.
+    /// PDF, reçus et sauvegardes. Une base déjà présente dans la cible est d'abord mise de côté dans ses Sauvegardes.
     /// Rien n'est supprimé dans le dossier d'origine.
     /// </summary>
     public static void CopyData(Store store, string sourceDir, string target)
@@ -94,7 +94,7 @@ public static class DataLocation
             File.Copy(targetDb, Path.Combine(keep, $"factures-ag-{DateTime.Now:yyyyMMdd-HHmmss}-remplacee.db"), overwrite: true);
         }
         store.CopyDatabaseTo(targetDb);
-        foreach (var sub in new[] { "Factures", "Sauvegardes" })
+        foreach (var sub in new[] { "Factures", "Sauvegardes", Receipts.FolderName })
             CopyDirectory(Path.Combine(sourceDir, sub), Path.Combine(target, sub));
     }
 
